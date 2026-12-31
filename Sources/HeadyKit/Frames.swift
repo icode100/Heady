@@ -1,0 +1,112 @@
+import Foundation
+
+public struct Packet: Equatable, Sendable {
+    public let code: UInt16
+    public let data: [UInt8]
+    public let sequence: UInt8
+    public init(_ code: UInt16, _ data: [UInt8] = [], sequence: UInt8 = 0) {
+        self.code = code; self.data = data; self.sequence = sequence
+    }
+    public var needsAck: Bool { code & 0xff00 == 0xf000 }
+    public func acknowledges(_ other: Packet) -> Bool {
+        other.needsAck && code == other.code & 0x7fff && sequence == other.sequence
+    }
+}
+
+private func checksum(_ bytes: ArraySlice<UInt8>, galaxy: Bool) -> [UInt8] {
+    var crc: UInt16 = galaxy ? 0 : 0xffff
+    for byte in bytes {
+        if galaxy {
+            crc ^= UInt16(byte) << 8
+            for _ in 0..<8 { crc = crc << 1 ^ (crc & 0x8000 == 0 ? 0 : 0x1021) }
+        } else {
+            crc ^= UInt16(byte)
+            for _ in 0..<8 { crc = crc >> 1 ^ (crc & 1 == 0 ? 0 : 0xa001) }
+        }
+    }
+    return littleEndian(Int(crc))
+}
+
+private func littleEndian(_ n: Int) -> [UInt8] {
+    [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)]
+}
+
+/// RFCOMM is a stream. A callback can start mid-frame or contain several replies.
+public struct Frames {
+    private let profile: Profile
+    private var buffer = [UInt8]()
+    private var sequence: UInt8 = 0
+    public init(_ profile: Profile) { self.profile = profile }
+
+    public mutating func encode(_ request: Packet) -> (packet: Packet, bytes: [UInt8])? {
+        let n = request.data.count
+        switch profile {
+        case .galaxy(let model):
+            guard request.code < 256, n <= (model == .original ? 252 : 1020) else { return nil }
+            let body = [UInt8(request.code)] + request.data
+            var bytes: [UInt8] = model == .original ? [0xfe, 0, UInt8(n+3)] : [0xfd] + littleEndian(n+3)
+            bytes += body
+            bytes += checksum(body[...], galaxy: true)
+            bytes.append(model == .original ? 0xee : 0xdd)
+            return (request, bytes)
+        case .nothing:
+            guard n <= 4096 else { return nil }
+            sequence = sequence == 255 ? 1 : sequence+1
+            var bytes: [UInt8] = [0x55, 0x60, 1]
+            bytes += littleEndian(Int(request.code))
+            bytes += littleEndian(n)
+            bytes.append(sequence)
+            bytes += request.data
+            bytes += checksum(bytes[...], galaxy: false)
+            return (Packet(request.code, request.data, sequence: sequence), bytes)
+        case .noise, .generic: return nil // Fast Pair is strictly receive-only.
+        }
+    }
+
+    public mutating func receive(_ chunk: [UInt8]) -> [Packet] {
+        buffer += chunk
+        var output = [Packet]()
+        var i = 0
+        defer { buffer.removeFirst(i) }
+        while buffer.count - i >= 4 {
+            let remaining = buffer.count - i
+            let b = buffer[i...]
+            switch profile {
+            case .galaxy:
+                let sync = buffer[i]
+                guard [0xfe, 0xfd, 0xfc].contains(sync) else { i += 1; continue }
+                let n = sync == 0xfe ? Int(buffer[i+2]) : Int(buffer[i+1]) + Int(buffer[i+2] & 3) * 256
+                guard n >= 3 else { i += 1; continue }
+                guard remaining >= n+4 else { return output }
+                let end = i+n+1
+                let footer: UInt8 = sync == 0xfe ? 0xee : (sync == 0xfd ? 0xdd : 0xcc)
+                guard buffer[end+2] == footer,
+                      checksum(b[i+3..<end], galaxy: true) == Array(b[end..<end+2]) else { i += 1; continue }
+                output.append(Packet(UInt16(buffer[i+3]), Array(b[i+4..<end])))
+                i += n+4
+            case .nothing:
+                guard buffer[i] == 0x55 else { i += 1; continue }
+                guard remaining >= 8 else { return output }
+                let n = Int(buffer[i+5]) + Int(buffer[i+6])*256
+                let extra = buffer[i+1] & 0x20 == 0 ? 0 : 2
+                guard n <= 4096 else { i += 1; continue }
+                guard remaining >= 8+n+extra else { return output }
+                let end = i+8+n
+                if extra != 0 && checksum(b[i..<end], galaxy: false) != Array(b[end..<end+2]) {
+                    i += 1; continue
+                }
+                let code = UInt16(buffer[i+3]) + UInt16(buffer[i+4])*256
+                output.append(Packet(code, Array(b[i+8..<end]), sequence: buffer[i+7]))
+                i = end+extra
+            case .noise, .generic:
+                let n = Int(buffer[i+2])*256 + Int(buffer[i+3])
+                guard remaining >= n+4 else { return output }
+                if buffer[i] == 3 && buffer[i+1] == 3 {
+                    output.append(Packet(0x303, Array(b[i+4..<i+4+n])))
+                }
+                i += n+4
+            }
+        }
+        return output
+    }
+}

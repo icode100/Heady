@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Heady</string>
+<key>CFBundleDisplayName</key><string>Heady</string>
+<key>CFBundleExecutable</key><string>Heady</string>
+<key>CFBundleIdentifier</key><string>app.heady.Headphones</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleIconFile</key><string>Heady.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.0.0</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>LSMinimumSystemVersion</key><string>14.4</string>
+<key>LSFileQuarantineEnabled</key><true/>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Heady reads battery levels and adjusts sound settings on your connected Bluetooth headphones.</string>
+<key>NSBluetoothPeripheralUsageDescription</key><string>Heady connects to paired headphones for controls and battery readings.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Mac EQ needs system audio access to filter playback on your headphones in real time. Audio stays on this Mac and is never saved.</string>
+</dict></plist>
