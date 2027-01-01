@@ -13,5 +13,9 @@ test -s "$app/Contents/Resources/Heady.icns"
 codesign --verify --strict "$app"
 cmp Resources/Info.plist "$app/Contents/Info.plist"
 cmp Resources/allowed_signers "$app/Contents/Resources/allowed_signers"
+cmp LICENSE "$app/Contents/Resources/LICENSE"
+for notice in Budsy-LICENSE.txt BudsDeck-LICENSE.txt; do
+    cmp "Resources/$notice" "$app/Contents/Resources/$notice"
+done
 cmp dist/Heady.app/Contents/MacOS/Heady "$app/Contents/MacOS/Heady"
-echo "Verified disk image, Applications link, artwork, signer and app."
+echo "Verified disk image, Applications link, artwork, licenses, signer and app."

@@ -1,6 +1,6 @@
 # Remove Heady from your Mac
 
-1. If you disabled a Nothing or CMF shortcut or gesture, reconnect that device and turn it back on in Heady first. Heady needs its saved assignments to restore the controls. Change any other on-device settings you want to keep, including Samsung touch controls, ANC and hardware EQ. Removing the app does not reset the headphones.
+1. If you disabled a Nothing or CMF shortcut, gesture or OnePlus media tap, reconnect that device and turn the control back on in Heady first. Heady needs its saved assignments to restore the controls. Change any other on-device settings you want to keep, including Samsung touch controls, ANC and hardware EQ. Removing the app does not reset the headphones.
 2. Click the headphones in the menu bar. In **More options (…)**, turn off **Open at login**, then choose **Quit Heady**. Quitting stops the Mac equalizer and releases the audio tap.
 3. Move **Heady.app** from Applications to the Trash. Eject the Heady disk image and delete any downloaded DMGs, older ZIPs or signature files you no longer need.
 4. To erase your settings, run the following command in Terminal after quitting. Skip it if you want to keep preferences for a reinstall.
@@ -20,6 +20,7 @@ The installed app has one persistent preferences domain. macOS normally writes i
 | `opened` | Whether the first-run panel has opened |
 | `percent` | Whether the menu bar shows battery percentage |
 | `preferred` | The Bluetooth identifier of the selected device |
+| `model.<device ID>` | Optional model override for a renamed device. Choose Devices → Device Model → Automatic to remove it. |
 | `gains.<device ID>` | Five Mac equalizer gain values per device |
 | `gestures.<device ID>` | A backup of assigned controls on supported models while disabled |
 

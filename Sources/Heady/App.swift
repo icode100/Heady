@@ -105,6 +105,27 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         save("editor",editor:true)
         model.simulate(Accessory.previews[1])
         save("galaxy", dark: true)
+        model.simulate(Accessory.previews.first { $0.name == "OnePlus Buds 4" }!)
+        save("oneplus")
+        model.simulate(Accessory.previews.first { $0.name == "OnePlus Nord Buds 3 Pro" }!)
+        save("nord", dark: true)
+        model.simulate(Accessory.previews.first { $0.name == "OnePlus Nord Buds 3r" }!)
+        save("nord-r")
+        let testName = ProcessInfo.processInfo.environment["HEADY_TEST_NAME"] ?? "Alex’s Buds Core"
+        let basic = Packet(96,[1,88,84,1,0,0,63,0])
+        model.replay(name: testName, service: nil, packets: [basic])
+        precondition(model.profile == .galaxy(.core) && model.status.touch == nil)
+        save("personalized-waiting", dark: true)
+        model.replay(name: testName, service: nil, packets: [basic, Packet(97,[2,6,88,84,1,0,0x11,63,0,3,0x8f,0x33,1,0])])
+        precondition(model.status.mode == .anc && model.status.preset == 3 && model.status.touch == true)
+        save("personalized-core", dark: true)
+        model.replay(name: "Alex’s Nord Buds 2", service: .onePlus, packets: [
+            Packet(0x8103,[0,0x14,0x24,6]), Packet(0x8106,[0,3,1,90,2,76,3,66]),
+            Packet(0x810c,[0,1,1,4]), Packet(0x810f,[0,2]), Packet(0x8108,[0,1,1,1,2,5])
+        ])
+        precondition(model.profile == .onePlus(.nord2) && model.status.mode == .ambient &&
+                     model.status.preset == 2 && model.status.touch == true)
+        save("personalized-nord", dark: true)
         model.simulate(Accessory.previews.last!)
         save("noise")
         let sample = #"{"tag_name":"0.1.0","author":{"login":"icode100"},"body":"- A new shortcut for switching listening modes.\n- Improved case battery readings when you reconnect.\n- Better keyboard navigation in the equalizer.","draft":false,"prerelease":false,"immutable":true,"assets":[{"name":"Heady-0.1.0-macOS-arm64.dmg","size":842100,"state":"uploaded"},{"name":"Heady-0.1.0-macOS-arm64.dmg.sig","size":300,"state":"uploaded"},{"name":"SHA256SUMS","size":90,"state":"uploaded"},{"name":"SHA256SUMS.sig","size":300,"state":"uploaded"}]}"#

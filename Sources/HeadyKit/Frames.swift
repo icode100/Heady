@@ -7,9 +7,9 @@ public struct Packet: Equatable, Sendable {
     public init(_ code: UInt16, _ data: [UInt8] = [], sequence: UInt8 = 0) {
         self.code = code; self.data = data; self.sequence = sequence
     }
-    public var needsAck: Bool { code & 0xff00 == 0xf000 }
+    public var needsAck: Bool { code & 0xff00 == 0xf000 || code == 0x0401 }
     public func acknowledges(_ other: Packet) -> Bool {
-        other.needsAck && code == other.code & 0x7fff && sequence == other.sequence
+        other.needsAck && code == (other.code ^ 0x8000) && sequence == other.sequence
     }
 }
 
@@ -36,6 +36,8 @@ public struct Frames {
     private let profile: Profile
     private var buffer = [UInt8]()
     private var sequence: UInt8 = 0
+    private var slices = [UInt8]()
+    private var expectedSlice: UInt8 = 0
     public init(_ profile: Profile) { self.profile = profile }
 
     public mutating func encode(_ request: Packet) -> (packet: Packet, bytes: [UInt8])? {
@@ -49,6 +51,22 @@ public struct Frames {
             bytes += checksum(body[...], galaxy: true)
             bytes.append(model == .original ? 0xee : 0xdd)
             return (request, bytes)
+        case .onePlus:
+            guard n <= 4096 else { return nil }
+            var id = request.sequence
+            if request.code & 0x8000 == 0 {
+                sequence = sequence >= 254 ? 1 : sequence + 1
+                id = sequence
+            }
+            let total = 7 + n
+            var bytes: [UInt8] = [0xaa]
+            if total < 128 { bytes.append(UInt8(total)) }
+            else { bytes += [UInt8(total & 127) | 128, UInt8(total >> 7)] }
+            bytes += [0,0] + littleEndian(Int(request.code))
+            bytes.append(id)
+            bytes += littleEndian(n)
+            bytes += request.data
+            return (Packet(request.code, request.data, sequence: id), bytes)
         case .nothing:
             guard n <= 4096 else { return nil }
             sequence = sequence == 255 ? 1 : sequence+1
@@ -84,6 +102,45 @@ public struct Frames {
                       checksum(b[i+3..<end], galaxy: true) == Array(b[end..<end+2]) else { i += 1; continue }
                 output.append(Packet(UInt16(buffer[i+3]), Array(b[i+4..<end])))
                 i += n+4
+            case .onePlus:
+                guard b[i] == 0xaa else { i += 1; continue }
+                let wide = b[i+1] & 128 != 0
+                let start = i + (wide ? 3 : 2)
+                let length = Int(b[i+1] & 127) + (wide ? Int(b[i+2]) << 7 : 0)
+                guard (4...4105).contains(length), !wide || length >= 128 else { i += 1; continue }
+                guard buffer.count >= start+2 else { return output }
+                let flag = b[start]
+                guard [0,1,2,3,8].contains(flag), b[start+1] == 0 else { i += 1; continue }
+                if flag == 0 || flag == 8 {
+                    guard length >= 7 else { i += 1; continue }
+                    guard buffer.count >= start+7 else { return output }
+                    let size = Int(b[start+5]) + Int(b[start+6])*256
+                    // Nord Buds 2 can understate the capability bitmap by 1–2
+                    // bytes. Keep the strict inner length check for other commands.
+                    let bitmap = b[start+2] == 0 && b[start+3] == 0x81 && size == 5 && (13...14).contains(length)
+                    guard length == size+7 || (flag == 8 && length == size+9) || bitmap else { i += 1; continue }
+                }
+                guard buffer.count >= start+length else { return output }
+                i = start+length
+                let message: [UInt8]
+                if (1...3).contains(flag) {
+                    if flag == 1 { slices = []; expectedSlice = 0 }
+                    guard flag == 1 || !slices.isEmpty, b[start+2] == expectedSlice,
+                          slices.count + length - 3 <= 4101 else { slices = []; continue }
+                    expectedSlice &+= 1
+                    slices += b[start+3..<i]
+                    guard flag == 3 else { continue }
+                    message = slices
+                    slices = []
+                } else { message = Array(b[start+2..<i]) }
+                guard message.count >= 5 else { continue }
+                let command = UInt16(message[0]) | UInt16(message[1]) << 8
+                var end = 5 + Int(message[3]) + Int(message[4])*256
+                if command == 0x8100 && flag == 0 && end == 10 && (11...12).contains(message.count) {
+                    end = message.count
+                }
+                guard end == message.count || (flag == 8 && end+2 == message.count), end <= 4101 else { continue }
+                output.append(Packet(command, Array(message[5..<end]), sequence: message[2]))
             case .nothing:
                 guard buffer[i] == 0x55 else { i += 1; continue }
                 guard remaining >= 8 else { return output }

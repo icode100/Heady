@@ -8,6 +8,7 @@ public struct Status: Equatable {
     public var lowLatency: Bool?
     public var advanced = false
     public var flat = false
+    var buds3Bold = false
     public init() {}
 }
 
@@ -24,13 +25,37 @@ public enum Change: Equatable {
 }
 
 public struct Session {
-    public let profile: Profile
+    public private(set) var profile: Profile
     public private(set) var status = Status()
     public private(set) var gestures = [Gesture]()
     private var flags: UInt8 = 0
     private var revision: UInt8 = 0
     private var quickLaunch: UInt8?
     private var ancStrength: UInt8 = 1
+    private var onePlus = OnePlusState()
+    public private(set) var galaxyBasic = false
+    public private(set) var galaxyExtended = false
+    public var presets: [Preset] {
+        if profile == .onePlus(.three) && status.buds3Bold { return profile.presets + [Preset(3,"Bold")] }
+        return profile.presets
+    }
+
+    public var needsGalaxySettings: Bool {
+        profile.isGalaxy && (!galaxyExtended || status.mode == nil || status.preset == nil || status.touch == nil)
+    }
+    public var needsOnePlusSettings: Bool {
+        guard case .onePlus(let model) = profile else { return false }
+        return !onePlus.identified ||
+            (onePlus.supports(8) && !model.modes.isEmpty && status.mode == nil) ||
+            (onePlus.supports(10) && !model.presets.isEmpty && status.preset == nil) ||
+            (onePlus.supports(3) && model.supportsTaps && status.touch == nil)
+    }
+
+    // A valid basic status proves this is the Samsung control channel. The Core
+    // mode and EQ writes are self-contained. Touch always needs the full flags.
+    public var canSetGalaxyDefaults: Bool {
+        galaxyBasic && (profile == .galaxy(.core) || profile == .galaxy(.fe))
+    }
 
     public init(_ profile: Profile) { self.profile = profile }
 
@@ -38,12 +63,14 @@ public struct Session {
         if case .galaxy = profile {
             return [Packet(81,[0]), Packet(136,[1,1,0,1])] + queries
         }
+        if profile.isOnePlus { return [Packet(0x0100), Packet(0x0103), Packet(0x0200), Packet(0x0106)] }
         return queries
     }
 
     public var queries: [Packet] {
         switch profile {
         case .galaxy: return [Packet(97)]
+        case .onePlus(let kind): return onePlus.identified ? onePlus.reads(kind) : handshake
         case .nothing(let kind):
             var list = [Packet(0xc007), Packet(kind.eqQuery)]
             if !profile.modes.isEmpty { list.append(Packet(0xc01e)) }
@@ -57,9 +84,11 @@ public struct Session {
     }
 
     public func writes(_ change: Change, restoring saved: [Gesture] = []) -> [Packet] {
-        if case .mode(let m) = change, !profile.modes.contains(m) || status.mode == nil { return [] }
-        if case .preset(let p) = change, !profile.presets.contains(where: { $0.id == p }) || status.preset == nil { return [] }
+        if case .mode(let m) = change, !profile.modes.contains(m) || (status.mode == nil && !canSetGalaxyDefaults) { return [] }
+        if case .preset(let p) = change, !presets.contains(where: { $0.id == p }) || (status.preset == nil && !canSetGalaxyDefaults) { return [] }
         switch profile {
+        case .onePlus(let kind):
+            return onePlus.writes(change, model: kind, gestures: gestures, saved: saved)
         case .galaxy(let model):
             switch change {
             case .mode(let m):
@@ -111,6 +140,8 @@ public struct Session {
     public mutating func receive(_ packet: Packet) -> [Packet] {
         let b = packet.data
         switch profile {
+        case .onePlus:
+            return onePlus.receive(packet, profile: &profile, status: &status, gestures: &gestures)
         case .galaxy(let model): return galaxy(packet.code, b, model)
         case .nothing(let kind): nothing(packet.code | 0x8000, b, kind)
         case .noise, .generic:
@@ -128,6 +159,7 @@ public struct Session {
             let extended = code == 97
             let l = extended ? 2 : 1
             guard b.count > l+1 else { return [] }
+            if !extended && b.count >= 7 { galaxyBasic = true }
             let charging: UInt8 = !extended && model != .original && b.count > 7 ? b[7] : 0
             status.battery.left = Charge(Int(b[l]), charging: charging & 16 != 0)
             status.battery.right = Charge(Int(b[l+1]), charging: charging & 4 != 0)
@@ -136,6 +168,7 @@ public struct Session {
                 status.battery.box = level == 0 ? nil : Charge(level, charging: charging & 1 != 0)
             }
             guard extended, b.count >= 13 else { return [] }
+            galaxyExtended = true
             revision = b[0]
             if model == .original || model == .plus {
                 status.mode = b[model == .original ? 7 : 8] == 1 ? .ambient : .off
@@ -143,7 +176,7 @@ public struct Session {
                 status.touch = b.count == 13 && model == .original ? b[12] & 0xf0 == 0 : b[12] == 0
             } else {
                 status.preset = b[9]
-                status.mode = Mode(rawValue: b[12])
+                if let mode = Mode(rawValue: b[12]), profile.modes.contains(mode) { status.mode = mode }
                 flags = b[10]
                 if model.fourthGen {
                     quickLaunch = b.count > 51 ? b[51] : nil
@@ -155,7 +188,7 @@ public struct Session {
             return [Packet(81,[97,0])]
         case 119, 155, 129:
             guard let first = b.first else { break }
-            if code == 119 { status.mode = Mode(rawValue: first) }
+            if code == 119, let mode = Mode(rawValue: first), profile.modes.contains(mode) { status.mode = mode }
             if code == 155 && model == .live { status.mode = first == 1 ? .anc : .off }
             if code == 129 && (model == .plus || model == .original) { status.mode = first == 1 ? .ambient : .off }
         case 66 where b.count >= 2:
@@ -164,7 +197,7 @@ public struct Session {
             case 152 where model == .live: status.mode = b[1] == 1 ? .anc : .off
             case 128: status.mode = b[1] == 1 ? .ambient : .off
             case 134 where model != .original: status.preset = b[1]
-            case 144 where !model.fourthGen:
+            case 144 where !model.fourthGen && galaxyExtended:
                 status.touch = model.gestureBits(revision: revision).isEmpty ? b[1] == 0 : b[1] == 1
             default: break
             }

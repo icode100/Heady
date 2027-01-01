@@ -82,6 +82,7 @@ struct Panel: View {
                     }
                     if !app.preview {
                         Divider()
+                        if app.active { modelMenu }
                         Button("Bluetooth Settings…") { app.bluetoothSettings() }
                     }
                 } label: {
@@ -127,6 +128,27 @@ struct Panel: View {
         }.frame(height: 26)
     }
 
+    private var modelMenu: some View {
+        Menu("Device Model") {
+            Button { app.setModel(nil) } label: {
+                if app.overrideName == nil { Label("Automatic", systemImage: "checkmark") }
+                else { Text("Automatic") }
+            }
+            Divider()
+            ForEach(Profile.modelGroups.indices, id: \.self) { index in
+                let group = Profile.modelGroups[index]
+                Menu(group.0) {
+                    ForEach(group.1, id: \.self) { name in
+                        Button { app.setModel(name) } label: {
+                            if app.overrideName == name { Label(name, systemImage: "checkmark") }
+                            else { Text(name) }
+                        }
+                    }
+                }.disabled(app.controlService.map { Profile.identify(group.1[0])?.family != $0 } ?? false)
+            }
+        }.disabled(app.busy)
+    }
+
     private var empty: some View {
         let first = app.firstUse
         let off = app.bluetooth == .poweredOff
@@ -158,7 +180,7 @@ struct Panel: View {
         if app.profile.batteryOnly {
             hint(app.profile == .noise ?
                  "Use Mac equalizer for sound tuning. Device settings like ANC and gestures still need Noise Audio on supported models." :
-                 "This device supports Mac equalizer. Hardware settings are unavailable.")
+                 "Model not recognized. Choose Devices → Device Model if you renamed your headphones.")
         }
         if app.battery.empty && !app.connecting {
             hint("No battery reading yet. For earbuds, try opening the case.")
@@ -169,9 +191,14 @@ struct Panel: View {
         if app.status.flat {
             hint("Turn off the Flat EQ switch on your headphones to use presets and ambient sound.")
         }
-        if let mode = app.status.mode, !app.profile.modes.isEmpty {
+        if (app.status.mode != nil || app.profile.isGalaxy) && !app.profile.modes.isEmpty {
+            let mode = app.status.mode
             VStack(alignment: .leading,spacing: 8) {
-                Text("Noise control").fontWeight(.semibold)
+                HStack {
+                    Text("Noise control").fontWeight(.semibold)
+                    Spacer()
+                    if mode == nil { Text("Not reported").foregroundStyle(.secondary).font(.caption) }
+                }
                 HStack(spacing: 6) {
                     ForEach(app.profile.modes, id: \.rawValue) { m in
                         Button { if m != mode { app.apply(.mode(m)) } } label: {
@@ -185,23 +212,25 @@ struct Panel: View {
                             .help(m == .anc ? "Active noise cancellation" : m.name)
                     }
                 }
-            }.disabled(app.busy)
+            }.disabled(app.busy || (mode == nil && !app.canSetGalaxyDefaults))
         }
-        if let selected = app.status.preset, !app.profile.presets.isEmpty, !app.status.flat {
+        if (app.status.preset != nil || app.profile.isGalaxy) && !app.presets.isEmpty && !app.status.flat {
+            let selected = app.status.preset
             VStack(alignment: .leading,spacing: 8) {
                 HStack {
                     Text("Device EQ").fontWeight(.semibold)
                     Spacer()
-                    if app.status.advanced { Text("Advanced").foregroundStyle(.secondary) }
-                    else if !app.profile.presets.contains(where: { $0.id == selected }) {
+                    if selected == nil { Text("Not reported").foregroundStyle(.secondary).font(.caption) }
+                    else if app.status.advanced { Text("Advanced").foregroundStyle(.secondary) }
+                    else if !app.presets.contains(where: { $0.id == selected }) {
                         Text("Device preset").foregroundStyle(.secondary)
                     }
                 }
-                let columns = app.profile.presets.count == 4 ? 2 : 3
-                let rows = (app.profile.presets.count + columns-1) / columns
+                let columns = app.presets.count == 4 ? 2 : 3
+                let rows = (app.presets.count + columns-1) / columns
                 ForEach(0..<rows, id: \.self) { i in
                     HStack(spacing: 6) {
-                        ForEach(Array(app.profile.presets.dropFirst(i*columns).prefix(columns))) { preset in
+                        ForEach(Array(app.presets.dropFirst(i*columns).prefix(columns))) { preset in
                             let chosen = !app.status.advanced && selected == preset.id
                             Button { if !chosen { app.apply(.preset(preset.id)) } } label: {
                                 Text(preset.name).font(.system(size: 12,weight: .medium))
@@ -211,7 +240,14 @@ struct Panel: View {
                         }
                     }
                 }
-            }.disabled(app.busy)
+            }.disabled(app.busy || (selected == nil && !app.canSetGalaxyDefaults))
+        }
+        if app.profile.isGalaxy && app.status.touch == nil {
+            HStack {
+                Label("Touch controls", systemImage: "hand.tap").fontWeight(.medium)
+                Spacer()
+                Text("Waiting for settings").font(.caption)
+            }.foregroundStyle(.secondary)
         }
         if app.status.touch != nil || app.status.lowLatency != nil {
             VStack(alignment: .leading,spacing: 11) {
@@ -219,7 +255,8 @@ struct Panel: View {
                     if !app.profile.mapsGestures || touch || app.canRestore {
                         control(app.profile.touchName, icon: app.profile.single ? "button.horizontal" : "hand.tap",
                                 value: touch, change: Change.touch)
-                            .help(app.profile.mapsGestures ? "Save and disable assignable actions, or restore them from this Mac." : "Toggle gestures on your earbuds")
+                            .help(app.profile.isOnePlus ? "Save or restore single, double and triple taps. Holds, swipes and calls stay unchanged." :
+                                  app.profile.mapsGestures ? "Save and disable assignable actions, or restore them from this Mac." : "Toggle gestures on your earbuds")
                     } else {
                         Text("No saved \(app.profile.touchName.lowercased()) to restore on this Mac.").font(.caption).foregroundStyle(.secondary)
                     }

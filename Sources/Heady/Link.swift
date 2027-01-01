@@ -2,10 +2,13 @@ import Foundation
 import HeadyKit
 import IOBluetooth
 
-/// One RFCOMM channel per selection. Let macOS own pairing and the audio connection.
+/// One control link per selection. Let macOS own pairing and the audio connection.
 @MainActor final class Link: NSObject, IOBluetoothRFCOMMChannelDelegate {
     let device: IOBluetoothDevice
     private var frames: Frames
+    private let profile: Profile
+    private var gatt: OnePlusGatt?
+    var viaGatt: Bool { gatt != nil }
     private let services: [IOBluetoothSDPUUID]
     private var channel: IOBluetoothRFCOMMChannel?
     private var opening: Task<Void,Never>?
@@ -20,26 +23,57 @@ import IOBluetooth
 
     init(device: IOBluetoothDevice, profile: Profile) {
         self.device = device
+        self.profile = profile
         frames = Frames(profile)
-        services = profile.services.compactMap { raw in
-            guard var uuid = UUID(uuidString: raw)?.uuid else { return nil }
-            return withUnsafeBytes(of: &uuid) { IOBluetoothSDPUUID(bytes: $0.baseAddress!, length: $0.count) }
-        }
+        services = profile.services.compactMap(Self.uuid)
     }
 
-    private func port() -> BluetoothRFCOMMChannelID? {
-        for service in services {
-            var id: BluetoothRFCOMMChannelID = 0
-            if let record = device.getServiceRecord(for: service),
-               record.getRFCOMMChannelID(&id) == kIOReturnSuccess, id > 0 { return id }
+    private static func uuid(_ value: String) -> IOBluetoothSDPUUID? {
+        guard var uuid = UUID(uuidString: value)?.uuid else { return nil }
+        return withUnsafeBytes(of: &uuid) { IOBluetoothSDPUUID(bytes: $0.baseAddress!, length: $0.count) }
+    }
+
+    private static let known = ControlService.allCases.map { ($0, $0.identifiers.compactMap(uuid)) }
+    static func family(of device: IOBluetoothDevice) -> ControlService? {
+        guard let records = device.services as? [IOBluetoothSDPServiceRecord] else { return nil }
+        for (family, ids) in known {
+            if records.contains(where: { record in ids.contains { record.matchesUUIDArray([$0]) } }) {
+                return family
+            }
         }
         return nil
     }
 
-    func start() {
+    private func port() -> BluetoothRFCOMMChannelID? {
+        let records = device.services as? [IOBluetoothSDPServiceRecord] ?? []
+        for (index, service) in services.enumerated() {
+            if profile.isOnePlus && index == 2 && (profile == .onePlus(.unknown) || Self.family(of: device) != nil) { continue }
+            var id: BluetoothRFCOMMChannelID = 0
+            if let record = device.getServiceRecord(for: service),
+               record.getRFCOMMChannelID(&id) == kIOReturnSuccess, id > 0 { return id }
+            for record in records where record.matchesUUIDArray([service]) {
+                if record.getRFCOMMChannelID(&id) == kIOReturnSuccess, id > 0 { return id }
+            }
+        }
+        return nil
+    }
+
+    func start(fresh: Bool = false, useGatt: Bool = false) {
+        if profile.isOnePlus && useGatt {
+            let fallback = OnePlusGatt(name: device.name ?? "")
+            gatt = fallback
+            fallback.onOpen = { [weak self] in self?.opened() }
+            fallback.onBytes = { [weak self] bytes in self?.consume(bytes) }
+            fallback.onError = { [weak self] in self?.onError?("Couldn’t reach the OnePlus controls. Close HeyMelody, wear the buds and click Refresh.") }
+            fallback.start()
+            return
+        }
         opening = Task { [weak self] in
-            guard let self else { return }
-            if port() == nil { _ = device.performSDPQuery(nil) }
+            guard let self, !Task.isCancelled else { return }
+            if fresh || port() == nil {
+                _ = device.performSDPQuery(nil)
+                try? await Task.sleep(for: .milliseconds(400))
+            }
             for _ in 0..<40 {
                 if Task.isCancelled { return }
                 if let id = port() {
@@ -61,13 +95,15 @@ import IOBluetooth
     }
 
     private func opened() {
-        guard !ready, channel != nil else { return }
+        guard !ready, channel != nil || gatt != nil else { return }
         ready = true
         onOpen?()
     }
 
     func stop() {
         ready = false
+        gatt?.stop()
+        gatt = nil
         opening?.cancel()
         writer?.cancel()
         writer = nil
@@ -79,35 +115,43 @@ import IOBluetooth
         old?.close()
     }
 
-    func send(_ requests: [Packet]) {
+    func send(_ requests: [Packet], priority: Bool = false) {
         guard ready, !requests.isEmpty else { return }
-        queue.append(contentsOf: requests)
+        if priority { queue.insert(contentsOf: requests, at: 0) }
+        else { queue.append(contentsOf: requests) }
         guard writer == nil else { return }
         writer = Task { [weak self] in
             guard let self else { return }
             defer { writer = nil }
             while !queue.isEmpty && !Task.isCancelled {
-                guard let channel, var encoded = frames.encode(queue.removeFirst()) else { return }
+                guard var encoded = frames.encode(queue.removeFirst()) else { return }
                 if encoded.packet.needsAck { waiting = encoded.packet }
-                let result = encoded.bytes.withUnsafeMutableBytes { ptr in
-                    channel.writeSync(ptr.baseAddress!.assumingMemoryBound(to: UInt8.self), length: UInt16(ptr.count))
-                }
-                if result != kIOReturnSuccess {
-                    onError?("Bluetooth write failed. Reconnect your headphones and retry.")
-                    return
-                }
+                if let gatt { gatt.write(encoded.bytes) }
+                else if let channel {
+                    let result = encoded.bytes.withUnsafeMutableBytes { ptr in
+                        channel.writeSync(ptr.baseAddress!.assumingMemoryBound(to: UInt8.self), length: UInt16(ptr.count))
+                    }
+                    if result != kIOReturnSuccess {
+                        onError?("Bluetooth write failed. Reconnect your headphones and retry.")
+                        return
+                    }
+                } else { return }
                 if encoded.packet.needsAck {
-                    for _ in 0..<40 {
+                    for _ in 0..<(profile.isOnePlus ? 60 : 40) {
                         if waiting == nil || Task.isCancelled { break }
                         try? await Task.sleep(for: .milliseconds(50))
                     }
                     if waiting != nil && !Task.isCancelled {
                         waiting = nil
-                        queue.removeAll()
-                        onWriteTimeout?()
+                        // Some Nord firmware stores the tap without acknowledging.
+                        // Finish the queued writes and verify by reading the table.
+                        if !profile.isOnePlus {
+                            queue.removeAll()
+                            onWriteTimeout?()
+                        }
                     }
                 }
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(profile.isOnePlus ? 180 : 100))
             }
         }
     }
@@ -118,11 +162,15 @@ import IOBluetooth
         let id = ObjectIdentifier(source)
         Task { @MainActor in
             guard let channel, ObjectIdentifier(channel) == id else { return }
-            opened()
-            for packet in frames.receive(bytes) {
-                if let waiting, packet.acknowledges(waiting) { self.waiting = nil }
-                onPacket?(packet)
-            }
+            consume(bytes)
+        }
+    }
+
+    private func consume(_ bytes: [UInt8]) {
+        if channel != nil { opened() }
+        for packet in frames.receive(bytes) {
+            if let waiting, packet.acknowledges(waiting) { self.waiting = nil }
+            onPacket?(packet)
         }
     }
 

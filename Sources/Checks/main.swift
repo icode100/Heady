@@ -7,6 +7,8 @@ func check(_ value: @autoclosure () -> Bool, _ name: String, line: Int = #line) 
     checks += 1
     guard value() else { fatalError("Check failed at line \(line): \(name)") }
 }
+deviceChecks()
+onePlusChecks()
 let names: [(String, Profile)] = [
     ("CMF Headphone Pro", .nothing(.cmfHeadphone)), ("CMF Headphones Pro", .nothing(.cmfHeadphone)),
     ("Galaxy Buds Core (F1A2)", .galaxy(.core)), ("Galaxy Buds3", .galaxy(.three)),
@@ -142,6 +144,9 @@ check(!HeadyInvalidFormat(filter), "DSP accepted format")
 HeadyDestroy(filter)
 
 check(ReleaseVersion("v0") == ReleaseVersion("0.0.0"), "v0 matches bundle version")
+check(ReleaseVersion("v0.0.1")?.label == "v0.0.1", "keep all three parts of the release version")
+check(ReleaseVersion("v0")! < ReleaseVersion("v0.0.1")!, "offer v0.0.1 to v0 users")
+check(ReleaseVersion("v0.0.1")! < ReleaseVersion("0.1.0")!, "patch and minor versions stay distinct")
 check(ReleaseVersion("0.1.0") == ReleaseVersion("v0.1.0"), "both tag formats")
 check(ReleaseVersion("v0.10")! > ReleaseVersion("0.9.9")!, "numeric ordering")
 check(ReleaseVersion("v0")! < ReleaseVersion("0.1.0")!, "update available after v0")
@@ -161,6 +166,8 @@ func fixture(tag: String = "0.1.0", author: String = "icode100", draft: Bool = f
     return try? HeadyRelease(data: JSONSerialization.data(withJSONObject: payload))
 }
 check(fixture()?.notes == "Changelog", "show release notes")
+check(fixture(tag: "v0.0.1")?.assetURLs.last?.absoluteString ==
+      "https://github.com/icode100/Heady/releases/download/v0.0.1/Heady-v0.0.1-macOS-arm64.dmg", "v0.0.1 updater URL")
 check(fixture(body: "")?.notes.isEmpty == false, "missing notes fallback")
 check(fixture(draft: true) == nil && fixture(prerelease: true) == nil, "exclude drafts and previews")
 check(fixture(author: "someone") == nil, "owner releases only")

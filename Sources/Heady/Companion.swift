@@ -10,7 +10,7 @@ struct Accessory: Equatable, Identifiable {
     let profile: Profile
     let connected: Bool
 
-    static let previews = ["CMF Headphone Pro", "Galaxy Buds Core", "CMF Buds Pro 2", "Nothing Headphone (1)", "Nothing Headphone (1) Pro", "Nothing Ear", "Galaxy Buds3", "Galaxy Buds4", "Noise ALT Buds", "Noise Master Buds", "Noise Master Buds Open"].map {
+    static let previews = ["CMF Headphone Pro", "Galaxy Buds Core", "CMF Buds Pro 2", "Nothing Headphone (1)", "Nothing Headphone (1) Pro", "Nothing Ear", "Galaxy Buds3", "Galaxy Buds4", "OnePlus Buds 3", "OnePlus Buds 4", "OnePlus Nord Buds 2", "OnePlus Nord Buds 3 Pro", "OnePlus Nord Buds 3r", "OnePlus Nord Buds 4 Pro", "Noise ALT Buds", "Noise Master Buds", "Noise Master Buds Open"].map {
         Accessory(id: "Preview " + $0, name: $0, profile: Profile.identify($0)!, connected: true)
     }
 }
@@ -51,7 +51,25 @@ struct Accessory: Equatable, Identifiable {
     private var visible = false
     private var store: UserDefaults { .standard }
     private var backupKey: String { "gestures." + (current?.id ?? "") }
-    var profile: Profile { current?.profile ?? .generic }
+    var profile: Profile {
+        if !preview, current?.profile.isOnePlus == true && session.profile.isOnePlus { return session.profile }
+        return current?.profile ?? .generic
+    }
+    var presets: [Preset] { preview ? profile.presets : session.presets }
+    var overrideName: String? { current.flatMap { store.string(forKey: "model." + $0.id) } }
+    var canSetGalaxyDefaults: Bool { link?.ready == true && session.canSetGalaxyDefaults }
+    var controlService: ControlService? {
+        guard let link else { return nil }
+        return Link.family(of: link.device)
+    }
+    func setModel(_ name: String?) {
+        guard let current, !preview, !busy else { return }
+        let key = "model." + current.id
+        if let name { store.set(name, forKey: key) } else { store.removeObject(forKey: key) }
+        objectWillChange.send()
+        preferred = current.id
+        scan(force: true)
+    }
     var active: Bool { current?.connected == true }
     var deviceList: [Accessory] { preview ? Accessory.previews : devices }
     var battery: Battery { status.battery.empty ? systemBattery : status.battery }
@@ -118,7 +136,8 @@ struct Accessory: Equatable, Identifiable {
         var found = [Accessory]()
         for d in paired {
             guard let id = d.addressString, let name = d.name, !name.isEmpty else { continue }
-            let profile = Profile.identify(name)
+            let service = Link.family(of: d)
+            let profile = Profile.resolve(name, service: service, override: store.string(forKey: "model." + id))
             guard profile != nil || d.deviceClassMajor == 4 else { continue }
             let connected = d.isConnected() || output?.matches(name, id) == true || (link?.ready == true && current?.id == id)
             found.append(Accessory(id: id, name: name, profile: profile ?? .generic, connected: connected))
@@ -148,11 +167,11 @@ struct Accessory: Equatable, Identifiable {
         let matches = output?.matches(selected.name, selected.id) == true
         if matches != isOutput { isOutput = matches }
         if force || changed || (link == nil && Date().timeIntervalSince(lastAttempt) > 60 && !profile.batteryOnly) {
-            if force && link?.ready == true && status != Status() {
+            if force && link?.ready == true && status != Status() && !session.needsGalaxySettings && !profile.isOnePlus {
                 notice = nil
                 link?.send(session.queries)
             } else {
-                attach(device)
+                attach(device, fresh: force || !changed)
             }
         }
         if force || (status.battery.empty && Date().timeIntervalSince(lastProfileRead) > 60) {
@@ -179,36 +198,29 @@ struct Accessory: Equatable, Identifiable {
             objectWillChange.send()
         }
     }
-    private func attach(_ device: IOBluetoothDevice) {
+    private func attach(_ device: IOBluetoothDevice, fresh: Bool = false, useGatt: Bool = false) {
+        setupTimeout?.cancel()
         link?.stop()
         lastAttempt = Date()
         notice = nil
-        session = Session(profile)
+        session = Session(current?.profile ?? .generic)
         status = Status()
         connecting = !profile.batteryOnly
         let connection = Link(device: device, profile: profile)
         link = connection
-        connection.onOpen = { [weak self] in
-            guard let self else { return }
-            link?.send(session.handshake)
-            setupTimeout?.cancel()
-            setupTimeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(4))
-                guard !Task.isCancelled, let self, connecting else { return }
-                connecting = false
-                if status.mode == nil && status.preset == nil {
-                    notice = "No settings received. Close the phone companion app and click Refresh."
-                }
-            }
-        }
+        connection.onOpen = { [weak self] in self?.readSettings() }
         connection.onPacket = { [weak self] packet in self?.receive(packet) }
         connection.onWriteTimeout = { [weak self] in
             guard let self else { return }
             finish(false)
             link?.send(session.queries)
         }
-        connection.onError = { [weak self] reason in
-            guard let self else { return }
+        connection.onError = { [weak self, weak connection] reason in
+            guard let self, let connection, link === connection else { return }
+            if profile.isOnePlus && connecting && !connection.viaGatt && !busy && status == Status() {
+                attach(connection.device, useGatt: true)
+                return
+            }
             link?.stop()
             link = nil
             connecting = false
@@ -219,18 +231,63 @@ struct Accessory: Equatable, Identifiable {
             status = Status()
             if !profile.batteryOnly { notice = reason }
         }
-        connection.start()
+        connection.start(fresh: fresh, useGatt: useGatt)
+    }
+
+    private func readSettings() {
+        setupTimeout?.cancel()
+        guard !profile.batteryOnly else { return }
+        setupTimeout = Task { [weak self] in
+            guard let self else { return }
+            // Let the initial OnePlus notification burst finish. Requests from
+            // the buds (notably the Nord time request) are answered immediately.
+            if profile.isOnePlus { try? await Task.sleep(for: .milliseconds(750)) }
+            guard !Task.isCancelled else { return }
+            link?.send(session.handshake)
+            let attempts = profile.isOnePlus ? 4 : 2
+            for pass in 0..<attempts {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, connecting, !busy else { return }
+                if pass+1 < attempts {
+                    if session.needsGalaxySettings {
+                        link?.send([Packet(136,[1,1,34])] + session.queries)
+                    } else { link?.send(session.queries) }
+                }
+            }
+            if profile.isOnePlus, let link, !link.viaGatt, status == Status() {
+                attach(link.device, useGatt: true)
+                return
+            }
+            connecting = false
+            if session.needsGalaxySettings {
+                notice = "Waiting for Galaxy Buds settings. Close other Buds apps, then click Refresh to reconnect."
+            } else if profile.isOnePlus {
+                notice = "Some OnePlus settings haven’t arrived. Check Devices → Device Model, close HeyMelody and click Refresh."
+            } else if status.mode == nil && status.preset == nil {
+                notice = "No settings received. Close the phone companion app and click Refresh."
+            }
+        }
     }
 
     private func receive(_ packet: Packet) {
         let replies = session.receive(packet)
-        link?.send(replies)
+        link?.send(replies, priority: packet.code & 0xff00 == 0x0500 || profile.isGalaxy)
         status = session.status
-        if status.mode != nil || status.preset != nil { connecting = false }
+        if profile.isOnePlus, packet.code == 0x8404, packet.data.first == 0x0e, pending != nil {
+            finish(false)
+            notice = "Put an earbud in before changing noise control."
+        }
+        if !session.needsGalaxySettings && !session.needsOnePlusSettings &&
+            (status.mode != nil || status.preset != nil || status.touch != nil) {
+            connecting = false
+            if notice?.hasPrefix("Waiting for Galaxy") == true || notice?.hasPrefix("Some OnePlus settings") == true {
+                notice = nil
+            }
+        }
         canRestore = store.data(forKey: backupKey) != nil
         if let change = pending, change.confirmed(by: status) {
             if case .touch(true) = change, profile.mapsGestures {
-                guard session.writes(change, restoring: backup).isEmpty else { return }
+                guard !backup.isEmpty, backup.allSatisfy(session.gestures.contains) else { return }
                 store.removeObject(forKey: backupKey)
                 canRestore = false
             }
@@ -269,7 +326,7 @@ struct Accessory: Equatable, Identifiable {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self else { return }
             link?.send(session.queries)
-            try? await Task.sleep(for: .seconds(4 + commands.count*2))
+            try? await Task.sleep(for: .seconds(4 + commands.count*(profile.isOnePlus ? 4 : 2)))
             if !Task.isCancelled { finish(false) }
         }
     }
@@ -318,13 +375,28 @@ struct Accessory: Equatable, Identifiable {
         status.battery = profile.single ? Battery(device: Charge(82)) :
             Battery(left: Charge(88),right: Charge(76),box: Charge(52))
         if !profile.batteryOnly {
-            status.mode = .anc
+            status.mode = profile.modes.contains(.anc) ? .anc : profile.modes.first
             status.preset = profile.presets.first?.id
             if case .nothing = profile { status.lowLatency = false }
             if case .galaxy = profile { status.touch = true }
             if profile.mapsGestures { status.touch = true; canRestore = true }
         }
     }
+    #if DEBUG
+    /// Feed the real selection, stream decoder and panel state without pairing hardware.
+    func replay(name: String, service: ControlService?, packets: [Packet]) {
+        guard let kind = Profile.resolve(name, service: service) else { fatalError("Unrecognized test device") }
+        detach()
+        preview = true
+        current = Accessory(id: "Replay", name: name, profile: kind, connected: true)
+        session = Session(kind)
+        var wire = Frames(kind)
+        for packet in packets {
+            let bytes = wire.encode(packet)!.bytes
+            for byte in bytes { for event in wire.receive([byte]) { receive(event) } }
+        }
+    }
+    #endif
     func leavePreview() {
         detach()
         preview = false

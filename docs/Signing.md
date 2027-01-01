@@ -11,7 +11,7 @@ Download all four assets from the release page and the [public allowed signers f
 
 ```sh
 set -e
-dmg=Heady-v0-macOS-arm64.dmg
+dmg=Heady-v0.0.1-macOS-arm64.dmg
 ssh-keygen -Y verify -f allowed_signers -I icode100 -n heady-release -s "$dmg.sig" < "$dmg"
 ssh-keygen -Y verify -f allowed_signers -I icode100 -n heady-release -s SHA256SUMS.sig < SHA256SUMS
 shasum -a 256 -c SHA256SUMS
@@ -20,7 +20,7 @@ shasum -a 256 -c SHA256SUMS
 You can also check the immutable release attestation with a recent GitHub CLI.
 
 ```sh
-gh release verify-asset v0 Heady-v0-macOS-arm64.dmg -R icode100/Heady
+gh release verify-asset v0.0.1 Heady-v0.0.1-macOS-arm64.dmg -R icode100/Heady
 ```
 
 These checks authenticate the disk image. Apple Developer ID signing and notarization are separate.

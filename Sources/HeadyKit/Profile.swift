@@ -56,25 +56,27 @@ public enum Nothing: Sendable {
 }
 
 public enum Profile: Equatable, Sendable {
-    case galaxy(Galaxy), nothing(Nothing), noise, generic
+    case galaxy(Galaxy), nothing(Nothing), onePlus(OnePlus), noise, generic
 
     public static func identify(_ name: String) -> Profile? {
-        let key = name.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "+" }
-        if key.hasPrefix("noise") || key.hasPrefix("masterbuds") || key.hasPrefix("altbuds") {
+        let key = modelKey(name)
+        let alias = name.lowercased().replacingOccurrences(of: "’", with: "'")
+            .components(separatedBy: "'s ").last ?? name
+        let short = modelKey(alias)
+        if short.hasPrefix("noise") || key.contains("masterbuds") || key.contains("altbuds") {
             return .noise
         }
-        if key.hasPrefix("budscore") { return .galaxy(.core) }
-        if key.contains("galaxybuds") || key.hasPrefix("samsungbuds") {
-            let normalized = key.replacingOccurrences(of: "budsplus", with: "buds+")
-            for model in Galaxy.allCases.reversed() {
-                let token = model.rawValue.lowercased().replacingOccurrences(of: " ", with: "")
-                if normalized.contains(token) {
-                    if model == .original, let end = normalized.range(of: "buds")?.upperBound,
-                       normalized[end...].first?.isNumber == true, !name.contains("(") { return .generic }
-                    return .galaxy(model)
-                }
+        if key.contains("oneplus") || key.contains("nordbuds") || key.contains("1+buds") || key.contains("1+nord") {
+            let base = name.split(separator: "(", maxSplits: 1).first.map(String.init) ?? name
+            let product = base.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "+" }
+                .replacingOccurrences(of: "1+", with: "oneplus")
+            if let nord = product.range(of: "nordbuds") {
+                return .onePlus(OnePlus.named("oneplus" + product[nord.lowerBound...]))
             }
+            if product.contains("buds") { return .onePlus(OnePlus.named(product)) }
         }
+        if let galaxy = Galaxy.match(key, samsung: false) { return .galaxy(galaxy) }
+        if key.contains("galaxybuds") || key.contains("samsungbuds") { return .generic }
         if key.contains("cmf") || key.contains("bynothing") {
             if key.contains("headphone") { return .nothing(.cmfHeadphone) }
             if key.contains("neckband") { return .nothing(.neckband) }
@@ -85,38 +87,43 @@ public enum Profile: Equatable, Sendable {
             if key.contains("buds") { return .nothing(.cmfBuds) }
         }
         if key.contains("headphone1pro") || key.contains("headphones1pro") { return .nothing(.headphonePro) }
-        if key.hasPrefix("nothingheadphone") || ["headphone1", "headphonea", "headphone1pro"].contains(key) {
+        if key.contains("nothingheadphone") || ["headphone1", "headphonea", "headphone1pro"].contains(short) {
             return .nothing(.headphone)
         }
         if key.contains("neckbandpro") { return .nothing(.neckband) }
-        if key.contains("nothingear") || ["ear1","ear2","ear3","ear3a","eara","earopen","earstick"].contains(key) {
+        if key.contains("nothingear") || ["ear1","ear2","ear3","ear3a","eara","earopen","earstick"].contains(short) {
             if key.contains("ear1") { return .nothing(.earOne) }
             if key.contains("open") { return .nothing(.earOpen) }
             if key.contains("stick") { return .nothing(.earStick) }
             return .nothing(.ear)
         }
         // Unbranded aliases must also advertise Nothing's private service before we write.
-        if key == "budspro" { return .nothing(.cmfPro) }
-        if ["buds","buds2","buds2plus","budspro2"].contains(key) { return .nothing(.cmfBuds) }
-        if key == "buds2a" { return .nothing(.cmf2a) }
+        if short == "budspro" { return .nothing(.cmfPro) }
+        if ["buds","buds2","buds2plus","budspro2"].contains(short) { return .nothing(.cmfBuds) }
+        if short == "buds2a" { return .nothing(.cmf2a) }
         return nil
     }
 
     public var services: [String] {
         let legacy = "00001102-0000-1000-8000-00805f9b34fd"
         let serial = "00001101-0000-1000-8000-00805f9b34fb"
-        let modern = "2e73a4ad-332d-41fc-90e2-16bef06523f2"
-        let alternate = "f8620674-a1ed-41ab-a8b9-de9ad655729d"
+        let modern = ControlService.samsung.identifiers[0]
+        let alternate = ControlService.samsung.identifiers[1]
         switch self {
-        case .nothing: return ["aeac4a03-dff5-498f-843a-34487cf133eb"]
-        case .galaxy(.original): return [legacy, serial]
-        case .galaxy(.plus), .galaxy(.live), .galaxy(.pro): return [serial, modern, alternate]
-        case .galaxy: return [modern, alternate, serial]
+        case .onePlus(.nord2), .onePlus(.nord2r), .onePlus(.z2):
+            return Array(ControlService.onePlus.identifiers.reversed()) + [serial]
+        case .onePlus: return ControlService.onePlus.identifiers + [serial]
+        case .nothing: return ControlService.nothing.identifiers
+        case .galaxy(.original): return [legacy, serial, modern, alternate]
+        case .galaxy(.plus), .galaxy(.live), .galaxy(.pro): return [serial, modern, alternate, legacy]
+        case .galaxy: return [modern, serial, alternate, legacy]
         case .noise, .generic: return ["df21fe2c-2515-4fdb-8886-f12c4d67927c"]
         }
     }
 
     public var batteryOnly: Bool { self == .noise || self == .generic }
+    public var isGalaxy: Bool { if case .galaxy = self { return true }; return false }
+    public var isOnePlus: Bool { if case .onePlus = self { return true }; return false }
     public var single: Bool {
         switch self {
         case .nothing(.headphone), .nothing(.headphonePro), .nothing(.cmfHeadphone), .nothing(.neckband): return true
@@ -125,6 +132,7 @@ public enum Profile: Equatable, Sendable {
     }
     public var modes: [Mode] {
         switch self {
+        case .onePlus(let kind): return kind.modes
         case .noise, .generic, .nothing(.earOpen), .nothing(.clip): return []
         case .galaxy(.original), .galaxy(.plus): return [.off, .ambient]
         case .galaxy(.live), .galaxy(.three), .nothing(.earStick): return [.off, .anc]
@@ -134,6 +142,7 @@ public enum Profile: Equatable, Sendable {
     }
     public var presets: [Preset] {
         switch self {
+        case .onePlus(let kind): return kind.presets
         case .galaxy: return [Preset(0,"Normal"), Preset(1,"Bass boost"), Preset(2,"Soft"),
                                Preset(3,"Dynamic"), Preset(4,"Clear"), Preset(5,"Treble boost")]
         case .nothing(let kind) where kind.listening:
@@ -146,10 +155,12 @@ public enum Profile: Equatable, Sendable {
         }
     }
     public var touchName: String {
-        single ? "Shortcut button" : "Touch controls"
+        if isOnePlus { return "Tap controls" }
+        return single ? "Shortcut button" : "Touch controls"
     }
     public var mapsGestures: Bool {
         switch self {
+        case .onePlus(let kind): return kind.supportsTaps
         case .nothing(.headphone), .nothing(.headphonePro), .nothing(.cmfBuds), .nothing(.cmfPlus), .nothing(.cmf2a), .nothing(.cmfHeadphone), .nothing(.clip): return true
         default: return false
         }
