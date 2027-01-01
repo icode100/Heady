@@ -179,7 +179,13 @@ check(fixture(tag: "v0")?.assetURLs.last?.absoluteString ==
       "https://github.com/icode100/Heady/releases/download/v0/Heady-v0-macOS-arm64.dmg", "v0 URL")
 check(fixture()?.page.absoluteString == "https://github.com/icode100/Heady/releases/tag/0.1.0", "bare tag URL")
 
+try updateChecks()
 let signers = URL(fileURLWithPath: "Resources/allowed_signers")
+let packagedApp = URL(fileURLWithPath: "dist/Heady.app")
+if let path = ProcessInfo.processInfo.environment["HEADY_TEST_UPDATE"],
+   let tag = ProcessInfo.processInfo.environment["HEADY_TEST_TAG"] {
+    try await packageChecks(url: URL(fileURLWithPath: path), tag: tag, app: packagedApp, signers: signers)
+}
 if let path = ProcessInfo.processInfo.environment["HEADY_TEST_ASSET"] {
     let url = URL(fileURLWithPath: path)
     let image = try Data(contentsOf: url)
@@ -207,5 +213,9 @@ if let path = ProcessInfo.processInfo.environment["HEADY_LIVE_ASSET"] {
     let received = try await UpdateClient().installer(for: latest, signers: signers)
     let expected = try Data(contentsOf: local)
     check(received == expected, "verified public download matches local release")
+    if let update = latest.update {
+        let verified = try await UpdateClient().download(update, signers: signers)
+        try await installChecks(verified, expected: packagedApp)
+    } else { fatalError("Missing live update package") }
 }
 print("Passed \(checks) checks")

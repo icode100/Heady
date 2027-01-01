@@ -26,7 +26,7 @@ The installed app has one persistent preferences domain. macOS normally writes i
 
 The same file can contain macOS window or save dialog settings. Device identifiers can contain Bluetooth addresses. Keep the file private.
 
-Heady creates no database, audio recordings, support folder, background updater, helper, update history or custom logs in your Library. Checking for updates uses a temporary network session without a persistent cache. Download verification uses the system temporary directory and cleans up when it finishes. A verified disk image stays at the destination you choose, normally Downloads.
+Heady creates no database, audio recordings, support folder, background updater, helper, update history or custom logs in your Library. Checking for updates uses a temporary network session without a persistent cache. Signature verification uses the system temporary directory. During an update, a private folder named `.Heady-update-<UUID>` beside the app holds the update and then the previous copy until relaunch. Heady normally cleans it up. If an interrupted update leaves this folder behind, confirm you have a working copy before deleting it. In Finder, press Command-Shift-Period to see hidden files. The in-app updater saves nothing to Downloads. Manually downloaded disk images and files saved by older versions stay where you put them.
 
 ## Optional macOS files
 

@@ -22,9 +22,11 @@ The menu bar shows the lower bud charge or the headset battery. A dash means a r
 
 ## Updates
 
-Choose **More options (…) → Check for Updates…**. Heady contacts GitHub for the latest stable version and shows the release notes and download size. Choose **Later** to close the window, or **Download DMG…** to pick a destination. Heady verifies the installer, its SHA-256 checksum and both SSH signatures before saving the file.
+Choose **More options (…) → Check for Updates…** to see the latest stable release, build number, notes and update size. Checking only requests release information. Choose **Later** to dismiss the window. Heady never checks in the background.
 
-Updates are manual. Heady never checks in the background or installs an update for you. Quit Heady, open the downloaded disk image, drag Heady onto Applications and choose **Replace**. Your preferences stay in place. To remove them, see [Uninstall Heady](UNINSTALL.md).
+Choose **Update & Relaunch** to download a signed app archive, verify its checksum and signatures, and replace the running copy in its current folder. Heady keeps the old copy until macOS opens the new one and restores it if launch fails. Settings stay in place. Restarting stops Mac EQ. The app must be in a writable folder. You can cancel before replacement starts.
+
+**Upgrading from v0 or v0.0.1 builds 3 and 4** requires a one-time manual installation. Download the [build 5 DMG](https://github.com/icode100/Heady/releases/download/0.0.1/Heady-0.0.1-macOS-arm64.dmg), quit Heady and drag the new copy into Applications. Choose **Replace**. Old copies only compare version numbers, so build 4 may say it is up to date. Build 5 also checks for newer builds of the same version.
 
 Only the update actions use the network. The requests go to GitHub and its release download service. Heady sends no headphone identifiers, battery data or audio.
 
@@ -69,7 +71,7 @@ To package an installer, run `./build.sh --dmg`, then `scripts/verify-dmg.sh dis
 
 The checks exercise Bluetooth frames, device controls, missing battery values, stereo filter response, update versions and installer metadata. Set `GALAXY_FIXTURES` to a local GalaxyBudsClient `GalaxyBudsClient.Tests/TestData/ExtendedStatusUpdate` folder to additionally decode recorded packets. The optional fixtures are not bundled.
 
-Set `HEADY_TEST_ASSET` to a local signed disk image alongside the other three release files to test signature checks and rejection of altered files. Set `HEADY_LIVE_ASSET` to that image to also download the latest public release and compare it byte for byte with the local file.
+Set `HEADY_TEST_ASSET` to the signed disk image, `HEADY_TEST_UPDATE` to the signed app ZIP and `HEADY_TEST_TAG` to the release tag. Keep the signatures and manifests beside the files and the matching app in `dist/Heady.app`. The checks exercise signature failures, cancellation, replacement and rollback on temporary app copies. Set `HEADY_LIVE_ASSET` to the disk image to also verify both public downloads.
 
 ## Contributing
 

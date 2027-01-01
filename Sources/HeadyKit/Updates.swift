@@ -23,6 +23,23 @@ public struct ReleaseVersion: Comparable, Sendable {
     }
 }
 
+public struct AppBuild: Equatable, Comparable, Sendable {
+    public let version: ReleaseVersion
+    public let number: Int
+    public var label: String { "\(version.label) (build \(number))" }
+
+    public init?(version: String, build: String) {
+        guard let version = ReleaseVersion(version), let n = Int(build),
+              n > 0, build.count <= 9, String(n) == build else { return nil }
+        self.version = version
+        number = n
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.version == rhs.version ? lhs.number < rhs.number : lhs.version < rhs.version
+    }
+}
+
 public enum UpdateError: LocalizedError {
     case invalidRelease, missingInstaller, limit, verification, unavailable, rateLimit
 
@@ -31,7 +48,7 @@ public enum UpdateError: LocalizedError {
         case .invalidRelease: return "Couldn’t read a stable Heady release from GitHub."
         case .missingInstaller: return "This release has no signed installer for this Mac."
         case .limit: return "The download exceeded Heady’s size limit."
-        case .verification: return "The installer didn’t pass signature verification. Nothing was saved."
+        case .verification: return "Heady couldn’t verify this download. Your app hasn’t changed."
         case .unavailable: return "GitHub couldn’t provide the requested file. Try again later."
         case .rateLimit: return "GitHub is limiting requests. Try again later."
         }
@@ -46,6 +63,7 @@ public struct HeadyRelease: Sendable, Equatable {
     public let tag: String
     public let notes: String
     public let size: Int?
+    public let update: UpdatePackage?
     public var filename: String { "Heady-\(tag)-macOS-arm64.dmg" }
     public var page: URL { Self.releases.appendingPathComponent("tag/\(tag)") }
 
@@ -62,8 +80,12 @@ public struct HeadyRelease: Sendable, Equatable {
 
     public init(data: Data) throws {
         guard let release = try? JSONDecoder().decode(Payload.self, from: data),
-              !release.draft, !release.prerelease, release.author.login == "icode100",
-              let v = ReleaseVersion(release.tag_name) else { throw UpdateError.invalidRelease }
+              !release.draft, !release.prerelease, release.author.login == "icode100"
+        else { throw UpdateError.invalidRelease }
+        let components = release.tag_name.components(separatedBy: "-build.")
+        guard let v = ReleaseVersion(components[0]), components.count == 1 || (components.count == 2 &&
+            AppBuild(version: components[0], build: components[1]) != nil)
+        else { throw UpdateError.invalidRelease }
         version = v
         tag = release.tag_name
         let body = release.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -76,6 +98,21 @@ public struct HeadyRelease: Sendable, Equatable {
                files.contains { $0.name == expected && $0.size <= 16384 }
            }) { size = dmg.size }
         else { size = nil }
+
+        // Build numbers live in the signed filename. Notes and arbitrary download URLs are untrusted.
+        let prefix = "Heady-\(release.tag_name)-b"
+        let suffix = "-macOS-arm64.zip"
+        let archives = files.filter { $0.name.hasPrefix(prefix) && $0.name.hasSuffix(suffix) }
+        if release.immutable == true, archives.count == 1, let archive = archives.first,
+           archive.size <= 64*1024*1024,
+           let build = AppBuild(version: components[0],
+                                build: String(archive.name.dropFirst(prefix.count).dropLast(suffix.count))),
+           components.count == 1 || String(build.number) == components[1],
+           [archive.name + ".sig", "UPDATE-SHA256SUMS", "UPDATE-SHA256SUMS.sig"].allSatisfy({ expected in
+               files.filter { $0.name == expected && $0.size <= 16384 }.count == 1
+           }) {
+            update = UpdatePackage(build: build, filename: archive.name, size: archive.size, tag: release.tag_name)
+        } else { update = nil }
     }
 
     // Never follow URLs embedded in the release description.
@@ -83,6 +120,18 @@ public struct HeadyRelease: Sendable, Equatable {
         guard size != nil else { return [] }
         return ["SHA256SUMS","SHA256SUMS.sig",filename + ".sig",filename].map {
             Self.releases.appendingPathComponent("download/\(tag)/\($0)")
+        }
+    }
+}
+
+public struct UpdatePackage: Sendable, Equatable {
+    public let build: AppBuild
+    public let filename: String
+    public let size: Int
+    fileprivate let tag: String
+    public var urls: [URL] {
+        ["UPDATE-SHA256SUMS", "UPDATE-SHA256SUMS.sig", filename + ".sig", filename].map {
+            HeadyRelease.releases.appendingPathComponent("download/\(tag)/\($0)")
         }
     }
 }
@@ -158,13 +207,24 @@ public struct UpdateClient: Sendable {
     public func installer(for release: HeadyRelease, signers: URL) async throws -> Data {
         let urls = release.assetURLs
         guard let expected = release.size, urls.count == 4 else { throw UpdateError.missingInstaller }
+        let (data, sig, manifest, signed) = try await downloadFiles(urls, expected: expected)
+        try ReleaseVerifier.verify(data, name: release.filename, signature: sig,
+                                   manifest: manifest, manifestSignature: signed, signers: signers)
+        return data
+    }
+
+    public func download(_ package: UpdatePackage, signers: URL) async throws -> VerifiedUpdate {
+        let (data, sig, manifest, signed) = try await downloadFiles(package.urls, expected: package.size)
+        return try VerifiedUpdate(package: package, archive: data, signature: sig, manifest: manifest,
+                                  manifestSignature: signed, signers: signers)
+    }
+
+    private func downloadFiles(_ urls: [URL], expected: Int) async throws -> (Data, Data, Data, Data) {
         let manifest = try await fetch(urls[0], maximum: 16384)
         let manifestSignature = try await fetch(urls[1], maximum: 16384)
         let signature = try await fetch(urls[2], maximum: 16384)
         let payload = try await fetch(urls[3], maximum: expected)
         guard payload.count == expected else { throw UpdateError.verification }
-        try ReleaseVerifier.verify(payload, name: release.filename, signature: signature,
-                                    manifest: manifest, manifestSignature: manifestSignature, signers: signers)
-        return payload
+        return (payload, signature, manifest, manifestSignature)
     }
 }
