@@ -23,6 +23,7 @@ The installed app has one persistent preferences domain. macOS normally writes i
 | `model.<device ID>` | Optional model override for a renamed device. Choose Devices → Device Model → Automatic to remove it. |
 | `gains.<device ID>` | Five Mac equalizer gain values per device |
 | `gestures.<device ID>` | A backup of assigned controls on supported models while disabled |
+| `onePlusLinks` | Confirmed OnePlus Bluetooth addresses and their control connection identifiers. Devices → Forget OnePlus Link removes the selected association. |
 
 The same file can contain macOS window or save dialog settings. Device identifiers can contain Bluetooth addresses. Keep the file private.
 

@@ -13,10 +13,12 @@ import IOBluetooth
     private var channel: IOBluetoothRFCOMMChannel?
     private var opening: Task<Void,Never>?
     private var writer: Task<Void,Never>?
-    private var queue = [Packet]()
+    private var queue = ControlQueue()
+    private(set) var overloaded = false
     private var waiting: Packet?
     private(set) var ready = false
     var onOpen: (() -> Void)?
+    var onConfirmation: ((LinkConfirmation) -> Void)?
     var onError: ((String) -> Void)?
     var onPacket: ((Packet) -> Void)?
     var onWriteTimeout: (() -> Void)?
@@ -60,11 +62,14 @@ import IOBluetooth
 
     func start(fresh: Bool = false, useGatt: Bool = false) {
         if profile.isOnePlus && useGatt {
-            let fallback = OnePlusGatt(name: device.name ?? "")
+            let fallback = OnePlusGatt(device: device)
             gatt = fallback
             fallback.onOpen = { [weak self] in self?.opened() }
             fallback.onBytes = { [weak self] bytes in self?.consume(bytes) }
-            fallback.onError = { [weak self] in self?.onError?("Couldn’t reach the OnePlus controls. Close HeyMelody, wear the buds and click Refresh.") }
+            fallback.onConfirmation = { [weak self] in self?.onConfirmation?($0) }
+            fallback.onError = { [weak self] reason in
+                self?.onError?(reason ?? "Couldn’t reach the OnePlus controls. Close HeyMelody, wear the buds and click Refresh.")
+            }
             fallback.start()
             return
         }
@@ -94,6 +99,8 @@ import IOBluetooth
         }
     }
 
+    func confirm(_ request: LinkConfirmation) { gatt?.confirm(request) }
+
     private func opened() {
         guard !ready, channel != nil || gatt != nil else { return }
         ready = true
@@ -108,25 +115,32 @@ import IOBluetooth
         writer?.cancel()
         writer = nil
         waiting = nil
-        queue.removeAll()
+        queue = ControlQueue()
         let old = channel
         channel = nil
         old?.setDelegate(nil)
         old?.close()
     }
 
+    private func overflow() {
+        overloaded = true
+        stop()
+        onError?("Too many pending Bluetooth messages. Controls paused. Click Refresh to reconnect and verify settings.")
+    }
+
     func send(_ requests: [Packet], priority: Bool = false) {
         guard ready, !requests.isEmpty else { return }
-        if priority { queue.insert(contentsOf: requests, at: 0) }
-        else { queue.append(contentsOf: requests) }
+        guard queue.enqueue(requests, priority: priority) else { overflow(); return }
         guard writer == nil else { return }
         writer = Task { [weak self] in
             guard let self else { return }
             defer { writer = nil }
-            while !queue.isEmpty && !Task.isCancelled {
-                guard var encoded = frames.encode(queue.removeFirst()) else { return }
+            while !Task.isCancelled, let packet = queue.next() {
+                guard var encoded = frames.encode(packet) else { return }
                 if encoded.packet.needsAck { waiting = encoded.packet }
-                if let gatt { gatt.write(encoded.bytes) }
+                if let gatt {
+                    guard gatt.write(encoded.bytes) else { overflow(); return }
+                }
                 else if let channel {
                     let result = encoded.bytes.withUnsafeMutableBytes { ptr in
                         channel.writeSync(ptr.baseAddress!.assumingMemoryBound(to: UInt8.self), length: UInt16(ptr.count))
@@ -146,7 +160,7 @@ import IOBluetooth
                         // Some Nord firmware stores the tap without acknowledging.
                         // Finish the queued writes and verify by reading the table.
                         if !profile.isOnePlus {
-                            queue.removeAll()
+                            queue = ControlQueue()
                             onWriteTimeout?()
                         }
                     }
@@ -169,6 +183,7 @@ import IOBluetooth
     private func consume(_ bytes: [UInt8]) {
         if channel != nil { opened() }
         for packet in frames.receive(bytes) {
+            guard ready else { break }
             if let waiting, packet.acknowledges(waiting) { self.waiting = nil }
             onPacket?(packet)
         }

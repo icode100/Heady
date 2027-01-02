@@ -180,6 +180,8 @@ check(fixture(tag: "v0")?.assetURLs.last?.absoluteString ==
 check(fixture()?.page.absoluteString == "https://github.com/icode100/Heady/releases/tag/0.1.0", "bare tag URL")
 
 try updateChecks()
+controlLimitChecks()
+try await transferChecks()
 let signers = URL(fileURLWithPath: "Resources/allowed_signers")
 let packagedApp = URL(fileURLWithPath: "dist/Heady.app")
 if let path = ProcessInfo.processInfo.environment["HEADY_TEST_UPDATE"],

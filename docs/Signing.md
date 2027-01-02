@@ -11,8 +11,8 @@ Download all eight assets from the release page and the [public allowed signers 
 
 ```sh
 set -e
-dmg=Heady-0.0.1-macOS-arm64.dmg
-update=Heady-0.0.1-b5-macOS-arm64.zip
+dmg=Heady-v0.0.2-macOS-arm64.dmg
+update=Heady-v0.0.2-b6-macOS-arm64.zip
 ssh-keygen -Y verify -f allowed_signers -I icode100 -n heady-release -s "$dmg.sig" < "$dmg"
 ssh-keygen -Y verify -f allowed_signers -I icode100 -n heady-release -s SHA256SUMS.sig < SHA256SUMS
 ssh-keygen -Y verify -f allowed_signers -I icode100 -n heady-release -s "$update.sig" < "$update"
@@ -24,8 +24,8 @@ shasum -a 256 -c UPDATE-SHA256SUMS
 You can also check the immutable release attestation with a recent GitHub CLI.
 
 ```sh
-gh release verify-asset 0.0.1 Heady-0.0.1-macOS-arm64.dmg -R icode100/Heady
-gh release verify-asset 0.0.1 Heady-0.0.1-b5-macOS-arm64.zip -R icode100/Heady
+gh release verify-asset v0.0.2 Heady-v0.0.2-macOS-arm64.dmg -R icode100/Heady
+gh release verify-asset v0.0.2 Heady-v0.0.2-b6-macOS-arm64.zip -R icode100/Heady
 ```
 
 These checks authenticate both packages. Apple Developer ID signing and notarization are separate.

@@ -24,6 +24,7 @@ struct Accessory: Equatable, Identifiable {
     @Published private(set) var connecting = false
     @Published private(set) var preview = false
     @Published private(set) var notice: String?
+    @Published private(set) var linkConfirmation: LinkConfirmation?
     @Published private(set) var eqEnabled = false
     @Published var gains: [Float] = [0,0,0,0,0] {
         didSet {
@@ -57,6 +58,20 @@ struct Accessory: Equatable, Identifiable {
     }
     var presets: [Preset] { preview ? profile.presets : session.presets }
     var overrideName: String? { current.flatMap { store.string(forKey: "model." + $0.id) } }
+    var hasOnePlusLink: Bool { current.map { OnePlusGatt.bindings[$0.id] != nil } ?? false }
+    func confirmLink(_ request: LinkConfirmation) {
+        guard !preview, !busy, current?.id == request.address,
+              linkConfirmation == request, let link else { return }
+        linkConfirmation = nil
+        connecting = true
+        link.confirm(request)
+    }
+    func forgetLink() {
+        guard !preview, !busy, let current, hasOnePlusLink else { return }
+        link?.stop()
+        OnePlusGatt.bindings.removeValue(forKey: current.id)
+        scan(force: true)
+    }
     var canSetGalaxyDefaults: Bool { link?.ready == true && session.canSetGalaxyDefaults }
     var controlService: ControlService? {
         guard let link else { return nil }
@@ -201,6 +216,7 @@ struct Accessory: Equatable, Identifiable {
     private func attach(_ device: IOBluetoothDevice, fresh: Bool = false, useGatt: Bool = false) {
         setupTimeout?.cancel()
         link?.stop()
+        linkConfirmation = nil
         lastAttempt = Date()
         notice = nil
         session = Session(current?.profile ?? .generic)
@@ -208,6 +224,11 @@ struct Accessory: Equatable, Identifiable {
         connecting = !profile.batteryOnly
         let connection = Link(device: device, profile: profile)
         link = connection
+        connection.onConfirmation = { [weak self, weak connection] request in
+            guard let self, let connection, link === connection, current?.id == request.address else { return }
+            connecting = false
+            linkConfirmation = request
+        }
         connection.onOpen = { [weak self] in self?.readSettings() }
         connection.onPacket = { [weak self] packet in self?.receive(packet) }
         connection.onWriteTimeout = { [weak self] in
@@ -217,12 +238,14 @@ struct Accessory: Equatable, Identifiable {
         }
         connection.onError = { [weak self, weak connection] reason in
             guard let self, let connection, link === connection else { return }
-            if profile.isOnePlus && connecting && !connection.viaGatt && !busy && status == Status() {
+            if !connection.overloaded && profile.isOnePlus && connecting && !connection.viaGatt && !busy && status == Status() {
                 attach(connection.device, useGatt: true)
                 return
             }
             link?.stop()
             link = nil
+            linkConfirmation = nil
+            if connection.overloaded { lastAttempt = .distantFuture }
             connecting = false
             setupTimeout?.cancel()
             timeout?.cancel()
@@ -272,6 +295,7 @@ struct Accessory: Equatable, Identifiable {
     private func receive(_ packet: Packet) {
         let replies = session.receive(packet)
         link?.send(replies, priority: packet.code & 0xff00 == 0x0500 || profile.isGalaxy)
+        guard preview || link?.ready == true else { return }
         status = session.status
         if profile.isOnePlus, packet.code == 0x8404, packet.data.first == 0x0e, pending != nil {
             finish(false)
@@ -322,6 +346,7 @@ struct Accessory: Equatable, Identifiable {
         busy = true
         pending = change
         link?.send(commands)
+        guard busy else { return }
         timeout = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self else { return }
@@ -354,6 +379,7 @@ struct Accessory: Equatable, Identifiable {
         setupTimeout?.cancel()
         link?.stop()
         link = nil
+        linkConfirmation = nil
         eq.stop()
         eqEnabled = false
         status = Status()

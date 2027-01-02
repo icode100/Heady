@@ -83,6 +83,9 @@ struct Panel: View {
                     if !app.preview {
                         Divider()
                         if app.active { modelMenu }
+                        if app.hasOnePlusLink {
+                            Button("Forget OnePlus Link") { app.forgetLink() }.disabled(app.busy)
+                        }
                         Button("Bluetooth Settings…") { app.bluetoothSettings() }
                     }
                 } label: {
@@ -177,6 +180,18 @@ struct Panel: View {
     }
 
     @ViewBuilder private var settings: some View {
+        if let request = app.linkConfirmation {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Confirm OnePlus controls", systemImage: "link").fontWeight(.semibold)
+                Text("Make sure only your selected pair is connected. Heady will remember this link on this Mac.")
+                Text("Device …\(request.address.suffix(5))  ·  Link …\(request.peripheral.uuidString.suffix(6))")
+                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                HStack {
+                    Button("Confirm this pair") { app.confirmLink(request) }.buttonStyle(.borderedProminent)
+                    Button("Bluetooth Settings…") { app.bluetoothSettings() }.buttonStyle(.link)
+                }
+            }.fixedSize(horizontal: false, vertical: true)
+        }
         if app.profile.batteryOnly {
             hint(app.profile == .noise ?
                  "Use Mac equalizer for sound tuning. Device settings like ANC and gestures still need Noise Audio on supported models." :

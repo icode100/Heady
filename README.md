@@ -26,13 +26,13 @@ Choose **More options (…) → Check for Updates…** to see the latest stable 
 
 Choose **Update & Relaunch** to download a signed app archive, verify its checksum and signatures, and replace the running copy in its current folder. Heady keeps the old copy until macOS opens the new one and restores it if launch fails. Settings stay in place. Restarting stops Mac EQ. The app must be in a writable folder. You can cancel before replacement starts.
 
-**Upgrading from v0 or v0.0.1 builds 3 and 4** requires a one-time manual installation. Download the [build 5 DMG](https://github.com/icode100/Heady/releases/download/0.0.1/Heady-0.0.1-macOS-arm64.dmg), quit Heady and drag the new copy into Applications. Choose **Replace**. Old copies only compare version numbers, so build 4 may say it is up to date. Build 5 also checks for newer builds of the same version.
+**Upgrading from v0 or v0.0.1 builds 3 and 4** requires a one-time manual installation. Download the [latest DMG](https://github.com/icode100/Heady/releases/latest), quit Heady and drag the new copy into Applications. Choose **Replace**. In-place updates are available from v0.0.1 build 5.
 
-Only the update actions use the network. The requests go to GitHub and its release download service. Heady sends no headphone identifiers, battery data or audio.
+Only the update actions use the network. The requests go to GitHub and its release download service. Heady sends no headphone identifiers, battery data or audio. From v0.0.2, Heady checks each redirect and cancels oversized transfers as data arrives. The limits are 1 MiB for release information, 16 KiB per signature or checksum file, and the listed package size up to 64 MiB for the app.
 
 ## Compatibility
 
-Heady v0.0.1 recognizes personalized Galaxy Buds names and adds OnePlus and Nord Buds profiles. Tests cover recorded Samsung packets, simulated device replies and name variants. Hardware features vary by model and firmware. Some OnePlus profiles still need confirmation on physical devices.
+Heady recognizes personalized Galaxy Buds names and supports OnePlus and Nord Buds profiles. Tests cover recorded Samsung packets, simulated device replies and name variants. Hardware features vary by model and firmware. Some OnePlus profiles still need confirmation on physical devices.
 
 | Device | Hardware controls | Battery |
 | --- | --- | --- |
@@ -56,6 +56,12 @@ The shortcut switch on over-ear models changes the assignable button. The volume
 ## Mac equalizer
 
 Select your headphones as the default Mac output, open **Mac equalizer**, and enable the switch. The five bands run locally in a private Core Audio tap. System Audio Recording permission is needed only for this feature. Heady saves the gain settings per device and stores no audio. EQ stops on output or format changes. It requires stereo playback and may be unavailable during headset calls. Quit Heady to release the tap.
+
+### Bluetooth connection safety
+
+If the normal OnePlus control connection is unavailable, Heady may ask you to **Confirm this pair**. Disconnect other pairs with the same name before confirming. Heady remembers the control connection on this Mac. If its identifier changes, verify which pair is connected, choose **Devices → Forget OnePlus Link** and confirm the new link. This leaves saved tap assignments intact.
+
+If the device sends more messages than Heady can process, Heady pauses controls and clears pending commands. Choose **Refresh** and check the current settings before retrying a change.
 
 ## Build and check
 

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Stable releases only. v0, v0.0 and v0.0.0 all compare equal.
 public struct ReleaseVersion: Comparable, Sendable {
@@ -171,32 +172,108 @@ public enum ReleaseVerifier {
     }
 }
 
-public struct UpdateClient: Sendable {
-    public init() {}
+/// One task per session. URLSession serializes delegate callbacks on its default
+/// delegate queue. After resume, only that queue touches the mutable state.
+private final class LimitedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let maximum: Int
+    private var body = Data()
+    private var failure: UpdateError?
+    private var accepted = false
+    private var continuation: CheckedContinuation<Data, Error>?
 
-    private func fetch(_ url: URL, maximum: Int) async throws -> Data {
+    init(maximum: Int) { self.maximum = maximum }
+
+    private func allowed(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", let host = url.host,
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
+        return ["github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"].contains(host)
+    }
+
+    func run(_ url: URL, protocolClasses: [AnyClass]?) async throws -> Data {
+        guard allowed(url) else { throw UpdateError.unavailable }
+        try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
+        if let protocolClasses { config.protocolClasses = protocolClasses }
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 120
-        let session = URLSession(configuration: config)
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Heady-macOS", forHTTPHeaderField: "User-Agent")
-        let (temp, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https",
-              let host = http.url?.host,
-              ["github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"].contains(host)
-        else { throw UpdateError.unavailable }
-        if [403,429].contains(http.statusCode) { throw UpdateError.rateLimit }
-        guard http.statusCode == 200 else { throw UpdateError.unavailable }
-        guard let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maximum else {
-            throw UpdateError.limit
+        // Cancellation can race continuation setup. Publish only a started task
+        // and catch any earlier cancellation immediately after registration.
+        let active = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
+        let result = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                let task = session.dataTask(with: request)
+                task.resume()
+                active.withLock { $0 = task }
+                if Task.isCancelled { task.cancel() }
+            }
+        } onCancel: { active.withLock { $0 }?.cancel() }
+        try Task.checkCancellation()
+        return result
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        guard allowed(request.url) else {
+            failure = .unavailable
+            task.cancel()
+            completionHandler(nil)
+            return
         }
-        return try Data(contentsOf: temp)
+        completionHandler(request)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if failure == nil, !accepted, let http = response as? HTTPURLResponse, allowed(http.url) {
+            switch http.statusCode {
+            case 403, 429: failure = .rateLimit
+            case 200 where http.expectedContentLength > Int64(maximum) ||
+                (http.value(forHTTPHeaderField: "Content-Length").flatMap(UInt64.init) ?? 0) > UInt64(maximum):
+                failure = .limit
+            case 200: accepted = true
+            default: failure = .unavailable
+            }
+        } else { failure = .unavailable }
+        if failure != nil { dataTask.cancel() }
+        completionHandler(failure == nil ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard failure == nil, accepted else { return }
+        // Enforce the real, decoded length even for missing or inaccurate headers.
+        guard data.count <= maximum - body.count else {
+            failure = .limit
+            dataTask.cancel()
+            return
+        }
+        body.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let continuation else { return }
+        self.continuation = nil
+        if let failure { continuation.resume(throwing: failure) }
+        else if let error { continuation.resume(throwing: error) }
+        else if !accepted { continuation.resume(throwing: UpdateError.unavailable) }
+        else { continuation.resume(returning: body) }
+    }
+}
+
+public struct UpdateClient: Sendable {
+    public init() {}
+
+    package func fetch(_ url: URL, maximum: Int, protocolClasses: [AnyClass]? = nil) async throws -> Data {
+        guard (1...64*1024*1024).contains(maximum) else { throw UpdateError.limit }
+        return try await LimitedTransfer(maximum: maximum).run(url, protocolClasses: protocolClasses)
     }
 
     /// This request fetches metadata only. The separate installer action is opt-in.

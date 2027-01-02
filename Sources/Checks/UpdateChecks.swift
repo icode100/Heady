@@ -17,6 +17,10 @@ func updateChecks() throws {
     let v4 = AppBuild(version: "0.0.1", build: "4")!
     let v5 = AppBuild(version: "0.0.1", build: "5")!
     let release = try updateRelease()
+    let next = try updateRelease(tag: "v0.0.2", build: "6")
+    let v6 = AppBuild(version: "0.0.2", build: "6")!
+    check(next.update?.build == v6 && v6 > v5, "build 5 offers v0.0.2 build 6")
+    check(next.update?.filename == "Heady-v0.0.2-b6-macOS-arm64.zip", "signed v0.0.2 update name")
     check(release.update?.build == v5 && v5 > v4, "new build of the same version")
     check(v5 == AppBuild(version: "v0.0.1", build: "5") && !(v4 > v5), "no repeat update or downgrade")
     check(AppBuild(version: "0.0.2", build: "1")! > v5, "version before build")
