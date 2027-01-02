@@ -43,22 +43,14 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.delegate = self
         let host = NSHostingController(rootView: Panel(app: model, checkForUpdates: { [weak self] in
             self?.panel.performClose(nil)
-            self?.updater.show()
+            self?.updater.checkForUpdates()
         }))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
         updates = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateIcon() }
         defaults = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateIcon() }
-        // Let the outgoing instance release Bluetooth and the audio tap before reconnecting.
-        if let i = CommandLine.arguments.firstIndex(of: "--heady-update-from"),
-           let value = CommandLine.arguments.dropFirst(i + 1).first, let pid = pid_t(value),
-           let old = NSRunningApplication(processIdentifier: pid), old.bundleIdentifier == Bundle.main.bundleIdentifier {
-            Task {
-                for _ in 0..<50 where !old.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
-                model.start()
-            }
-        } else { model.start() }
+        model.start()
         if !UserDefaults.standard.bool(forKey: "opened") {
             UserDefaults.standard.set(true, forKey: "opened")
             toggle()
@@ -86,10 +78,6 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) { model.show(false) }
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        updater.installing ? .terminateCancel : .terminateNow
-    }
-
     func applicationWillTerminate(_ notification: Notification) { model.detach() }
 
     #if DEBUG
@@ -140,11 +128,6 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         save("personalized-nord", dark: true)
         model.simulate(Accessory.previews.last!)
         save("noise")
-        let sample = #"{"tag_name":"0.0.1","author":{"login":"icode100"},"body":"- A new shortcut for switching listening modes.\n- Improved case battery readings when you reconnect.\n- Better keyboard navigation in the equalizer.","draft":false,"prerelease":false,"immutable":true,"assets":[{"name":"Heady-0.0.1-b5-macOS-arm64.zip","size":842100,"state":"uploaded"},{"name":"Heady-0.0.1-b5-macOS-arm64.zip.sig","size":300,"state":"uploaded"},{"name":"UPDATE-SHA256SUMS","size":90,"state":"uploaded"},{"name":"UPDATE-SHA256SUMS.sig","size":300,"state":"uploaded"}]}"#
-        updater.phase = .release(try! HeadyRelease(data: Data(sample.utf8)))
-        capture(UpdateView(controller: updater), "update")
-        updater.phase = .installing
-        capture(UpdateView(controller: updater), "installing", dark: true)
     }
     #endif
 }

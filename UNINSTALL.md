@@ -24,10 +24,15 @@ The installed app has one persistent preferences domain. macOS normally writes i
 | `gains.<device ID>` | Five Mac equalizer gain values per device |
 | `gestures.<device ID>` | A backup of assigned controls on supported models while disabled |
 | `onePlusLinks` | Confirmed OnePlus Bluetooth addresses and their control connection identifiers. Devices → Forget OnePlus Link removes the selected association. |
+| `SULastCheckTime`, `SUHasLaunchedBefore` | Sparkle's last manual check time and launch state, when present |
+| `SUSkippedVersion`, `SUSkippedMajorVersion`, `SUSkippedMajorSubreleaseVersion`, `SUUpdateGroupIdentifier` | Optional skipped versions and update group |
+| `NSWindow Frame SUUpdateAlert2` | Size and position of the update window |
 
 The same file can contain macOS window or save dialog settings. Device identifiers can contain Bluetooth addresses. Keep the file private.
 
-Heady creates no database, audio recordings, support folder, background updater, helper, update history or custom logs in your Library. Checking for updates uses a temporary network session without a persistent cache. Signature verification uses the system temporary directory. During an update, a private folder named `.Heady-update-<UUID>` beside the app holds the update and then the previous copy until relaunch. Heady normally cleans it up. If an interrupted update leaves this folder behind, confirm you have a working copy before deleting it. In Finder, press Command-Shift-Period to see hidden files. The in-app updater saves nothing to Downloads. Manually downloaded disk images and files saved by older versions stay where you put them.
+Heady stores no audio recordings or custom logs. Sparkle's update helpers are bundled inside Heady.app. No separate background update service needs uninstalling. Wait for any update to finish and quit Heady before removing cached downloads. In-app updates leave Downloads alone. Delete manually downloaded installers separately.
+
+If an update from v0.0.1 or v0.0.2 was interrupted, check for a hidden folder named `.Heady-update-<UUID>` beside the app. It may contain a previous copy. Confirm you have a working copy before deleting it. In Finder, press Command-Shift-Period to see hidden files.
 
 ## Optional macOS files
 
@@ -36,7 +41,7 @@ Depending on the macOS version and features used, the system may create some of 
 | Location | Purpose |
 | --- | --- |
 | `~/Library/Preferences/ByHost/app.heady.Headphones.<UUID>.plist` | Host-specific preferences, if present |
-| `~/Library/Caches/app.heady.Headphones/` | System-managed caches |
+| `~/Library/Caches/app.heady.Headphones/` | Network cache and Sparkle's temporary downloads, staging files and installer helpers under `org.sparkle-project.Sparkle/` |
 | `~/Library/HTTPStorages/app.heady.Headphones/` and `~/Library/HTTPStorages/app.heady.Headphones.binarycookies` | System networking data, if present |
 | `~/Library/Saved Application State/app.heady.Headphones.savedState/` | Saved window state |
 | `~/Library/Logs/DiagnosticReports/Heady-*.ips` or `Heady-*.crash` | Crash reports, only after a crash |

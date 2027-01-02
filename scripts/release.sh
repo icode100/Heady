@@ -16,7 +16,9 @@ head=$(git rev-parse HEAD)
 signers="$PWD/Resources/allowed_signers"
 key=$(git config --get user.signingkey)
 archive="Heady-$tag-macOS-arm64.dmg"
-update="Heady-$tag-b$build-macOS-arm64.zip"
+update=appcast.xml
+summary="docs/$tag.txt"
+prefix="https://github.com/$repo/releases/download/$tag/"
 files=("$archive" "$archive.sig" SHA256SUMS SHA256SUMS.sig "$update" "$update.sig" UPDATE-SHA256SUMS UPDATE-SHA256SUMS.sig)
 dir="dist/$tag"
 fail() { echo "$*" >&2; exit 1; }
@@ -37,7 +39,8 @@ verify_files() {
     [[ "$(git rev-parse "$tag^{commit}")" == "$head" ]] || fail "Tag is not at HEAD"
     git tag -l --format='%(contents:body)' "$tag" | grep -Fx "$(cat "$1/SHA256SUMS")" >/dev/null || fail "Tag digest differs"
     git tag -l --format='%(contents:body)' "$tag" | grep -Fx "$(cat "$1/UPDATE-SHA256SUMS")" >/dev/null || fail "Update digest differs"
-    HEADY_TEST_ASSET="$1/$archive" HEADY_TEST_UPDATE="$1/$update" HEADY_TEST_TAG="$tag" swift run Checks
+    swift scripts/verify-appcast.swift Resources/Info.plist "$1/$update" "$1/$archive" "$summary" "$prefix"
+    swift run --disable-keychain --disable-netrc Checks
 }
 
 [[ "$(git branch --show-current)" == main && -z "$(git status --porcelain)" ]] || fail "Use a clean main checkout"
@@ -55,12 +58,14 @@ case "${1:-}" in
 prepare)
     [[ -f "${2:-}" ]] || fail "Pass a release notes file"
     [[ ! -e "$dir" ]] || fail "Version already staged locally"
-    swift run Checks
+    [[ -s "$summary" ]] || fail "Add short in-app notes to $summary"
+    swift run --disable-keychain --disable-netrc Checks
     ./build.sh --dmg
     scripts/verify-dmg.sh dist/Heady.dmg
     mkdir "$dir"
     cp dist/Heady.dmg "$dir/$archive"
-    ditto -c -k --keepParent dist/Heady.app "$dir/$update"
+    scripts/generate-appcast.sh "$dir/$archive" "$summary" "$dir/$update" "$prefix"
+    swift scripts/verify-appcast.swift Resources/Info.plist "$dir/$update" "$dir/$archive" "$summary" "$prefix"
     (cd "$dir" && shasum -a 256 "$archive" > SHA256SUMS)
     (cd "$dir" && shasum -a 256 "$update" > UPDATE-SHA256SUMS)
     for file in "$archive" SHA256SUMS "$update" UPDATE-SHA256SUMS; do

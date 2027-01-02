@@ -22,13 +22,13 @@ The menu bar shows the lower bud charge or the headset battery. A dash means a r
 
 ## Updates
 
-Choose **More options (…) → Check for Updates…** to see the latest stable release, build number, notes and update size. Checking only requests release information. Choose **Later** to dismiss the window. Heady never checks in the background.
+Choose **More options (…) → Check for Updates…**. Heady starts [Sparkle 2](https://sparkle-project.org/) only when you ask. If a newer build is available, the window shows its signed release notes. Close the window to keep your current version. Checking and closing leave the app untouched.
 
-Choose **Update & Relaunch** to download a signed app archive, verify its checksum and signatures, and replace the running copy in its current folder. Heady keeps the old copy until macOS opens the new one and restores it if launch fails. Settings stay in place. Restarting stops Mac EQ. The app must be in a writable folder. You can cancel before replacement starts.
+Choose **Install Update** to download the signed disk image into a temporary cache. Sparkle verifies it before extraction. Choose **Install and Relaunch** to replace the app in place and reopen it. Settings stay in place. Restarting stops Mac EQ.
 
-**Upgrading from v0 or v0.0.1 builds 3 and 4** requires a one-time manual installation. Download the [latest DMG](https://github.com/icode100/Heady/releases/latest), quit Heady and drag the new copy into Applications. Choose **Replace**. In-place updates are available from v0.0.1 build 5.
+**Upgrading from v0 through v0.0.2 build 6** requires one manual installation to switch to Sparkle. Download the [DMG](https://github.com/icode100/Heady/releases/latest) for v0.0.2 build 7 or later, quit Heady and drag the new copy into Applications. Choose **Replace**. Earlier updaters cannot read the Sparkle feed.
 
-Only the update actions use the network. The requests go to GitHub and its release download service. Heady sends no headphone identifiers, battery data or audio. From v0.0.2, Heady checks each redirect and cancels oversized transfers as data arrives. The limits are 1 MiB for release information, 16 KiB per signature or checksum file, and the listed package size up to 64 MiB for the app.
+Update requests use GitHub Releases. Heady sends no headphone identifiers, battery data or audio. System profiling and automatic checks and downloads are off. Heady requires a signed feed, up to 16 KiB of embedded plain-text notes and a signed Heady disk image of at most 64 MiB. It requests cancellation when Sparkle reports a transfer exceeding the signed size. Sparkle handles redirects and fetching the feed. The release script limits the feed to 1 MiB before publication. The old client's per-redirect filtering and streaming feed limit no longer apply.
 
 ## Compatibility
 
@@ -65,19 +65,19 @@ If the device sends more messages than Heady can process, Heady pauses controls 
 
 ## Build and check
 
-Use Apple’s Swift command-line tools with a macOS 14.4 or newer SDK and Swift 5.10 or later. The app has no third-party package dependencies.
+Use Apple’s Swift command-line tools with a macOS 14.4 or newer SDK and Swift 5.10 or later. Swift Package Manager fetches the pinned Sparkle package from public GitHub on the first build. The build works without access to your GitHub credentials.
 
 ```sh
-swift run Checks
+swift run --disable-keychain --disable-netrc Checks
 ./build.sh
 open dist/Heady.app
 ```
 
-To package an installer, run `./build.sh --dmg`, then `scripts/verify-dmg.sh dist/Heady.dmg`. Packaging needs Python 3.10 or later. Set `PYTHON=python3.13` if needed. The first run installs pinned build tools from PyPI in `.build/dmg-tools`. Python is only used to create the disk image.
+To package an installer, run `./build.sh --dmg`, then `scripts/verify-dmg.sh dist/Heady.dmg`. Packaging needs Python 3.10 or later. Set `PYTHON=python3.13` if needed. The first run installs pinned build tools from PyPI in `.build/dmg-tools`. The installed app does not require Python.
 
-The checks exercise Bluetooth frames, device controls, missing battery values, stereo filter response, update versions and installer metadata. Set `GALAXY_FIXTURES` to a local GalaxyBudsClient `GalaxyBudsClient.Tests/TestData/ExtendedStatusUpdate` folder to additionally decode recorded packets. The optional fixtures are not bundled.
+The checks exercise Bluetooth frames, device controls, missing battery values, stereo filter response, update settings, release notes and download limits. Set `GALAXY_FIXTURES` to a local GalaxyBudsClient `GalaxyBudsClient.Tests/TestData/ExtendedStatusUpdate` folder to additionally decode recorded packets. The optional fixtures are not bundled.
 
-Set `HEADY_TEST_ASSET` to the signed disk image, `HEADY_TEST_UPDATE` to the signed app ZIP and `HEADY_TEST_TAG` to the release tag. Keep the signatures and manifests beside the files and the matching app in `dist/Heady.app`. The checks exercise signature failures, cancellation, replacement and rollback on temporary app copies. Set `HEADY_LIVE_ASSET` to the disk image to also verify both public downloads.
+After building, run `python3 scripts/tests/sparkle.py` in a logged-in macOS session. It opens temporary Heady Test windows, including intentional error alerts for altered and oversized downloads. It exercises the real Sparkle interface, verification, dismissal, download, replacement and relaunch. It uses a loopback server, a disposable signing key and a separate app identifier. It leaves the installed Heady app and release key alone. Use `--rebuild` to check two builds of the same version and `--preview` to save the notes window in `dist/UpdatePreview.png`.
 
 ## Contributing
 
@@ -95,6 +95,6 @@ Fork the repository, work on a branch, run the checks and open a pull request ag
 
 ## License
 
-Heady is available under the [MIT License](LICENSE). The app bundle also includes the original [Budsy](Resources/Budsy-LICENSE.txt) and [BudsDeck](Resources/BudsDeck-LICENSE.txt) notices.
+Heady is available under the [MIT License](LICENSE). The app bundle also includes the original [Budsy](Resources/Budsy-LICENSE.txt), [BudsDeck](Resources/BudsDeck-LICENSE.txt) and [Sparkle](https://github.com/sparkle-project/Sparkle/blob/2.11.2/LICENSE) notices.
 
 Heady is an unofficial project. Product names belong to their respective owners.

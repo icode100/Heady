@@ -1,0 +1,7 @@
+Heady now uses Sparkle 2 for in-place updates.
+
+• Choose Check for Updates in the menu bar whenever you want to check.
+• Read the signed release notes before deciding whether to download.
+• Close the update window to keep your current version.
+
+Restarting keeps your settings and stops Mac EQ.
